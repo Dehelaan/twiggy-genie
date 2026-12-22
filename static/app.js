@@ -65,11 +65,23 @@ function bubble(role, text = '') {
   return el;
 }
 
-function traceBox(parent) {
-  const box = document.createElement('div');
-  box.className = 'trace';
-  parent.appendChild(box);
+function resetActivity() {
+  $('activityBody').innerHTML = '<p class="muted">No tool calls yet</p>';
+}
+
+function startActivity() {
+  const box = $('activityBody');
+  if (box.querySelector('.muted')) box.innerHTML = '';
   return box;
+}
+
+function appendActivityNote(text) {
+  const box = $('activityBody');
+  const el = document.createElement('div');
+  el.className = 'muted';
+  el.style.fontSize = '11px';
+  el.textContent = text;
+  box.appendChild(el);
 }
 
 function card(parent, cls, text) {
@@ -113,7 +125,6 @@ async function sendMessage(text) {
   if (!token || !text.trim()) return;
   bubble('user', text);
   const reply = bubble('assistant', '');
-  const trace = traceBox(reply);
   enableUi(false);
 
   try {
@@ -124,7 +135,7 @@ async function sendMessage(text) {
     const reader = r.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-    const toolEls = new Map();
+    const toolEls = [];
 
     while (true) {
       const { done, value } = await reader.read();
@@ -144,16 +155,16 @@ async function sendMessage(text) {
           const el = document.createElement('div');
           el.className = 'tool';
           el.innerHTML = `<span class="name">⚙ ${escapeHtml(toolLabel(d))}</span>`;
-          trace.appendChild(el);
-          toolEls.set(d.name, el);
-          $('messages').scrollTop = $('messages').scrollHeight;
+          startActivity().appendChild(el);
+          toolEls.push({ name: d.name, el, filled: false });
         } else if (ev.type === 'tool_result') {
-          const el = toolEls.get(d.name);
-          if (el) {
+          const entry = [...toolEls].reverse().find(x => x.name === d.name && !x.filled);
+          if (entry) {
+            entry.filled = true;
             const res = document.createElement('div');
             res.className = 'result' + (d.blocked || d.result?.error ? ' bad' : '');
             res.textContent = '→ ' + shortResult(d);
-            el.appendChild(res);
+            entry.el.appendChild(res);
           }
         } else if (ev.type === 'cart') {
           renderCart(d);
@@ -167,17 +178,12 @@ async function sendMessage(text) {
           reply.textContent = `Error: ${d.message}`;
         } else if (ev.type === 'done') {
           if (d.tool_calls) {
-            const el = document.createElement('div');
-            el.className = 'muted';
-            el.style.fontSize = '11px';
-            el.style.marginTop = '8px';
-            el.textContent = `${d.tool_calls} tool calls · ${d.usage?.total_tokens ?? 0} tokens`;
-            reply.appendChild(el);
+            appendActivityNote(`${d.tool_calls} tool calls · ${d.usage?.total_tokens ?? 0} tokens`);
           }
         }
       }
     }
-    if (!reply.textContent && !trace.children.length) reply.textContent = '(no response)';
+    if (!reply.textContent && !toolEls.length) reply.textContent = '(no response)';
     await loadCart();
   } catch (e) {
     reply.classList.add('error');
@@ -191,6 +197,7 @@ async function sendMessage(text) {
 $('settingsBtn').onclick = () => $('settings').showModal();
 $('cancelSettings').onclick = () => $('settings').close();
 $('refreshCart').onclick = loadCart;
+$('clearActivity').onclick = resetActivity;
 
 $('sessionForm').onsubmit = async (e) => {
   e.preventDefault();
@@ -211,6 +218,7 @@ $('sessionForm').onsubmit = async (e) => {
     localStorage.setItem('twiggy_token', token);
     await loadProfile();
     await loadCart();
+    resetActivity();
     $('settings').close();
     $('input').focus();
   } catch (err) {
