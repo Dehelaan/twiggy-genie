@@ -104,7 +104,7 @@ Open http://localhost:8000, click **Profile / Token** to create a session, then 
 - streaming replies with an expandable tool-call trace (`tool_call` → `tool_result`)
 - a live cart panel that updates on every cart mutation
 - cart preview + "Shall I place this order?" before ordering
-- live order-status events pushed into the chat after placement
+- live order-status events pushed into the chat via a separate SSE channel (`GET /api/orders/{id}/stream`), with a **Cancel order** button while the order is `PLACED` / `ACCEPTED` / `PREPARING` (chat input stays enabled during this window, so you can also type "cancel my order")
 - preference memory from past orders ("your usual … from …?")
 - English and Hinglish support
 

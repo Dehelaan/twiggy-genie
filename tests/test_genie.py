@@ -147,7 +147,38 @@ def test_confirmed_order_goes_through_preview_and_place():
         events2, _ = run_agent(token, "yes", script2)
     results = [e["data"]["result"] for e in events2 if e["type"] == "tool_result"]
     assert any(r.get("ok") and r.get("order") for r in results)
-    assert any(e["type"] == "order_status" for e in events2)
+    order_id = next(r["order"]["order_id"] for r in results if r.get("order"))
+    from app.agent.agent import track_live_events
+    async def live():
+        with SessionLocal() as db:
+            u = db.get(User, get_user(token).id)
+            return [e async for e in track_live_events(db, u, order_id)]
+    with TestClient(app):
+        live_events = asyncio.run(live())
+    assert live_events and live_events[0]["type"] == "order_status"
+    assert live_events[0]["data"]["order_id"] == order_id
+
+
+def test_cancel_before_out_for_delivery_and_order_stream():
+    token = make_token()
+    with TestClient(app) as client:
+        h = {"Authorization": f"Bearer {token}"}
+        d = safe_dish()
+        assert client.post("/api/cart/items", headers=h, json={"dish_id": d}).status_code == 200
+        cid = client.post("/api/orders/preview", headers=h, json={}).json()["confirmation_id"]
+        oid = client.post("/api/orders/place", headers=h,
+                          json={"confirmation_id": cid}).json()["order"]["order_id"]
+        assert client.get(f"/api/orders/{oid}/stream", headers=h).status_code == 200
+
+        # Cancel works in PLACED / ACCEPTED / PREPARING.
+        r = client.post(f"/api/orders/{oid}/cancel", headers=h)
+        assert r.status_code == 200
+        assert r.json()["status"] == "CANCELLED"
+
+        # Once cancelled (or out for delivery), cancellation is refused.
+        r = client.post(f"/api/orders/{oid}/cancel", headers=h)
+        assert r.status_code == 400
+        assert r.json()["detail"]["error"] == "too_late_to_cancel"
 
 
 def test_sse_chat_endpoint(monkeypatch):

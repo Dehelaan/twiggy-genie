@@ -2,15 +2,15 @@
 import asyncio
 import json
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.agent import memory
-from app.agent.agent import GenieAgent
+from app.agent.agent import GenieAgent, track_live_events
 from app.auth import get_current_user, get_db
-from app.db.models import User
+from app.db.models import Order, User
 from app.db.session import SessionLocal
 
 router = APIRouter()
@@ -79,6 +79,31 @@ async def chat_stream(
         finally:
             if not task.done():
                 task.cancel()
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/api/orders/{order_id}/stream")
+async def order_stream(
+    order_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Live order-status SSE channel, independent of chat so input stays enabled."""
+    order = db.get(Order, order_id)
+    if order is None or order.user_id != user.id:
+        raise HTTPException(status_code=404, detail="order not found")
+    user_id = user.id
+
+    async def events():
+        with SessionLocal() as stream_db:
+            stream_user = stream_db.get(User, user_id)
+            async for event in track_live_events(stream_db, stream_user, order_id):
+                yield f"data: {json.dumps(event)}\n\n"
 
     return StreamingResponse(
         events(),

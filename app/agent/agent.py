@@ -187,25 +187,23 @@ class GenieAgent:
                 yield {"type": "done", "data": {"usage": usage, "tool_calls": tool_call_count, "order_id": placed_order_id}}
                 return
 
-        # G3: push live order status updates into the chat after placement.
-        if placed_order_id is not None:
-            async for event in self._track_live(db, user, placed_order_id):
-                yield event
 
-    async def _track_live(
-        self, db: Session, user, order_id: int,
-        max_seconds: int | None = None,
-    ):
-        if max_seconds is None:
-            max_seconds = int(os.getenv("GENIE_TRACK_SECONDS", "60"))
-        from app.services import orders as order_svc
-        last = None
-        for _ in range(max_seconds):
-            data = order_svc.track_order(db, user, order_id)
-            status = data.get("status")
-            if status != last:
-                last = status
-                yield {"type": "order_status", "data": data}
-            if status in ("DELIVERED", "CANCELLED"):
-                return
-            await asyncio.sleep(1)
+async def track_live_events(db: Session, user, order_id: int, max_seconds: int | None = None):
+    """G3: separate SSE stream for live order status.
+
+    Kept out of the chat response so the composer stays usable while an order
+    is PLACED/ACCEPTED/PREPARING (the only window where cancellation is allowed).
+    """
+    if max_seconds is None:
+        max_seconds = int(os.getenv("GENIE_TRACK_SECONDS", "60"))
+    from app.services import orders as order_svc
+    last = None
+    for _ in range(max_seconds):
+        data = order_svc.track_order(db, user, order_id)
+        status = data.get("status")
+        if status != last:
+            last = status
+            yield {"type": "order_status", "data": data}
+        if status in ("DELIVERED", "CANCELLED", "OUT_FOR_DELIVERY"):
+            return
+        await asyncio.sleep(1)
