@@ -1,0 +1,216 @@
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem('twiggy_token');
+let profile = null;
+
+function enableUi(on) {
+  $('input').disabled = !on;
+  $('sendBtn').disabled = !on;
+  $('statusDot').classList.toggle('on', on);
+  $('sessionText').textContent = on
+    ? `Connected · ${profile.city} · ${profile.diet}`
+    : 'No session yet';
+}
+
+async function api(path, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+  return fetch(path, { ...opts, headers });
+}
+
+async function loadProfile() {
+  const r = await api('/api/me');
+  if (!r.ok) throw new Error('Invalid token');
+  profile = await r.json();
+  const dd = (label, value) => `<dt>${label}</dt><dd>${value}</dd>`;
+  $('profileBody').innerHTML =
+    dd('Diet', profile.diet) +
+    dd('Allergens', (profile.allergens || []).join(', ') || 'none') +
+    dd('City', profile.city) +
+    dd('Default budget', `₹${profile.budget}`);
+  enableUi(true);
+}
+
+function renderCart(cart) {
+  if (!cart || !cart.items || !cart.items.length) {
+    $('cartBody').innerHTML = '<p class="muted">Cart is empty</p>';
+    return;
+  }
+  const rows = cart.items.map(i =>
+    `<div class="cart-item"><span>${escapeHtml(i.name)} × ${i.qty}${i.safe ? '' : ' ⚠️'}</span><span>₹${i.line_total}</span></div>`
+  ).join('');
+  const badge = cart.needs_approval ? '<span class="badge">>₹2,000 · needs approval</span>' : '';
+  $('cartBody').innerHTML =
+    `<div class="muted" style="margin-bottom:6px">${escapeHtml(cart.restaurant_name || '')}</div>` +
+    rows +
+    `<div class="cart-total"><span>Total${badge}</span><span>₹${cart.total}</span></div>`;
+}
+
+async function loadCart() {
+  const r = await api('/api/cart');
+  if (r.ok) renderCart(await r.json());
+}
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function bubble(role, text = '') {
+  const el = document.createElement('div');
+  el.className = `msg ${role}`;
+  el.textContent = text;
+  $('messages').appendChild(el);
+  $('messages').scrollTop = $('messages').scrollHeight;
+  return el;
+}
+
+function traceBox(parent) {
+  const box = document.createElement('div');
+  box.className = 'trace';
+  parent.appendChild(box);
+  return box;
+}
+
+function card(parent, cls, text) {
+  const el = document.createElement('div');
+  el.className = cls;
+  el.textContent = text;
+  parent.appendChild(el);
+  $('messages').scrollTop = $('messages').scrollHeight;
+  return el;
+}
+
+function shortResult(res) {
+  if (res.error) return `✗ ${res.error}${res.reasons ? ' (' + res.reasons.join(', ') + ')' : ''}`;
+  if (res.order) return `✓ order #${res.order.order_id} · ${res.order.status}`;
+  if (res.confirmation_id) return `✓ confirmation ${res.confirmation_id.slice(0, 10)}… total ₹${res.total}`;
+  if (typeof res.total === 'number' && res.items) return `₹${res.total} · ${res.item_count ?? res.items.length} items`;
+  if (typeof res.count === 'number') return `${res.count} results`;
+  return '✓ ok';
+}
+
+async function sendMessage(text) {
+  if (!token || !text.trim()) return;
+  bubble('user', text);
+  const reply = bubble('assistant', '');
+  const trace = traceBox(reply);
+  enableUi(false);
+
+  try {
+    const r = await api('/api/chat/stream', {
+      method: 'POST',
+      body: JSON.stringify({ message: text }),
+    });
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const toolEls = new Map();
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        const line = block.split('\n').find(l => l.startsWith('data: '));
+        if (!line) continue;
+        let ev;
+        try { ev = JSON.parse(line.slice(6)); } catch { continue; }
+        const d = ev.data || {};
+
+        if (ev.type === 'delta') reply.textContent += d.text || '';
+        else if (ev.type === 'tool_call') {
+          const el = document.createElement('div');
+          el.className = 'tool';
+          const args = Object.keys(d.args || {}).length ? JSON.stringify(d.args) : '';
+          el.innerHTML = `<span class="name">⚙ ${escapeHtml(d.name)}</span> <span class="args">${escapeHtml(args)}</span>`;
+          trace.appendChild(el);
+          toolEls.set(d.name, el);
+          $('messages').scrollTop = $('messages').scrollHeight;
+        } else if (ev.type === 'tool_result') {
+          const el = toolEls.get(d.name);
+          if (el) {
+            const res = document.createElement('div');
+            res.className = 'result' + (d.result?.error ? ' bad' : '');
+            res.textContent = shortResult(d.result || {});
+            el.appendChild(res);
+          }
+        } else if (ev.type === 'cart') {
+          renderCart(d);
+        } else if (ev.type === 'preview') {
+          const items = (d.items || []).map(i => `${i.name} × ${i.qty} (₹${i.price * i.qty})`).join(', ');
+          card(reply, 'preview-card', `Cart preview: ${items} · Total ₹${d.total} · ETA ~${d.eta_minutes} min`);
+        } else if (ev.type === 'order_status') {
+          card(reply, 'status-card', `Order #${d.order_id} → ${d.status}`);
+        } else if (ev.type === 'error') {
+          reply.classList.add('error');
+          reply.textContent = `Error: ${d.message}`;
+        } else if (ev.type === 'done') {
+          if (d.tool_calls) {
+            const el = document.createElement('div');
+            el.className = 'muted';
+            el.style.fontSize = '11px';
+            el.style.marginTop = '8px';
+            el.textContent = `${d.tool_calls} tool calls · ${d.usage?.total_tokens ?? 0} tokens`;
+            reply.appendChild(el);
+          }
+        }
+      }
+    }
+    if (!reply.textContent && !trace.children.length) reply.textContent = '(no response)';
+    await loadCart();
+  } catch (e) {
+    reply.classList.add('error');
+    reply.textContent = `Request failed: ${e.message}`;
+  } finally {
+    enableUi(true);
+    $('input').focus();
+  }
+}
+
+$('settingsBtn').onclick = () => $('settings').showModal();
+$('cancelSettings').onclick = () => $('settings').close();
+$('refreshCart').onclick = loadCart;
+
+$('sessionForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const body = {
+    diet: f.get('diet'),
+    city: f.get('city'),
+    budget: Number(f.get('budget') || 500),
+    allergens: String(f.get('allergens') || '').split(',').map(s => s.trim()).filter(Boolean),
+  };
+  try {
+    const r = await fetch('/api/eval/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    if (!d.token) throw new Error(d.detail || 'Could not create session');
+    token = d.token;
+    localStorage.setItem('twiggy_token', token);
+    await loadProfile();
+    await loadCart();
+    $('settings').close();
+    $('input').focus();
+  } catch (err) {
+    alert(err.message);
+  }
+};
+
+$('composer').onsubmit = (e) => {
+  e.preventDefault();
+  const text = $('input').value;
+  $('input').value = '';
+  sendMessage(text);
+};
+
+$('suggestions').onclick = (e) => {
+  const btn = e.target.closest('button[data-msg]');
+  if (btn && token) sendMessage(btn.dataset.msg);
+  else if (btn) $('settings').showModal();
+};
+
+if (token) loadProfile().then(loadCart).catch(() => { token = null; localStorage.removeItem('twiggy_token'); enableUi(false); });

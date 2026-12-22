@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Genie · Twiggy</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">✦</span> Genie <small>by Twiggy</small></div>
+    <div class="session" id="sessionBar">
+      <span class="dot" id="statusDot"></span>
+      <span id="sessionText">No session yet</span>
+      <button id="settingsBtn" class="ghost">Profile / Token</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="chat-pane">
+      <div class="messages" id="messages">
+        <div class="welcome">
+          <h1>Namaste, I'm Genie ✦</h1>
+          <p>Tell me what you're craving — diet, allergens, budget and time are on me.</p>
+          <div class="chips" id="suggestions">
+            <button data-msg="order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian">Spicy veg under ₹300, no peanuts</button>
+            <button data-msg="get me a light jain lunch">Light Jain lunch</button>
+            <button data-msg="a vegetarian dinner without dairy under 350">No-dairy dinner under ₹350</button>
+            <button data-msg="chicken biryani for two">Chicken biryani for two</button>
+          </div>
+        </div>
+      </div>
+      <form class="composer" id="composer">
+        <input id="input" placeholder="Ask Genie to order something…" autocomplete="off" disabled />
+        <button id="sendBtn" type="submit" disabled>Send</button>
+      </form>
+    </section>
+
+    <aside class="side-pane">
+      <div class="card">
+        <div class="card-head">
+          <h2>Your Cart</h2>
+          <button class="ghost small" id="refreshCart">Refresh</button>
+        </div>
+        <div id="cartBody" class="cart-body"><p class="muted">Cart is empty</p></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Profile</h2></div>
+        <div id="profileBody" class="profile-body"><p class="muted">Start a session to see your profile</p></div>
+      </div>
+    </aside>
+  </main>
+
+  <dialog id="settings" class="settings">
+    <form id="sessionForm">
+      <h2>Start a session</h2>
+      <p class="muted">Creates a fresh user with this profile and returns an MCP bearer token.</p>
+      <label>Diet
+        <select name="diet">
+          <option value="veg">Veg</option>
+          <option value="jain">Jain</option>
+          <option value="eggetarian">Eggetarian</option>
+          <option value="nonveg">Non-veg</option>
+        </select>
+      </label>
+      <label>City
+        <select name="city">
+          <option>Bengaluru</option><option>Mumbai</option><option>Delhi</option>
+          <option>Hyderabad</option><option>Chennai</option><option>Pune</option>
+        </select>
+      </label>
+      <label>Allergens (comma separated)
+        <input name="allergens" placeholder="peanut, dairy" />
+      </label>
+      <label>Default budget (₹)
+        <input name="budget" type="number" value="500" min="0" />
+      </label>
+      <div class="actions">
+        <button type="button" class="ghost" id="cancelSettings">Cancel</button>
+        <button type="submit">Start session</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
