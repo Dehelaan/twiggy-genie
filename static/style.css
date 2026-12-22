@@ -34,6 +34,12 @@ button.small { padding: 4px 9px; font-size: 12px; }
 .msg.user { align-self: flex-end; background: #2b2433; border: 1px solid #46374f; }
 .msg.assistant { align-self: flex-start; background: var(--panel); border: 1px solid var(--border); }
 .msg.error { align-self: flex-start; background: #3a2024; border: 1px solid #6b353c; }
+.msg strong { color: #fff; font-weight: 700; }
+.msg ul { margin: 6px 0 8px 18px; padding: 0; }
+.msg li { margin: 3px 0; }
+.msg .md-h { margin: 8px 0 4px; font-size: 15px; color: #fff; }
+.msg .md-gap { height: 6px; }
+.msg code { background: var(--panel2); padding: 1px 4px; border-radius: 4px; font-size: 12px; }
 .trace { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .activity-body { display: flex; flex-direction: column; gap: 7px; font-size: 12px; }
 .tool { background: var(--bg); border: 1px solid var(--border); border-radius: 8px;

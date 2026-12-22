@@ -56,6 +56,40 @@ function escapeHtml(s) {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+function inlineMd(s) {
+  return s
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+?)\*/g, '$1<em>$2</em>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
+function renderMarkdown(text) {
+  // Escape first (no raw HTML from the model), then apply safe inline/block rules.
+  const lines = escapeHtml(text || '').split('\n');
+  let html = '';
+  let inList = false;
+  for (const line of lines) {
+    const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
+    const heading = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (bullet) {
+      if (!inList) { html += '<ul>'; inList = true; }
+      html += `<li>${inlineMd(bullet[1])}</li>`;
+    } else {
+      if (inList) { html += '</ul>'; inList = false; }
+      if (heading) {
+        const lvl = Math.min(heading[1].length + 1, 5);
+        html += `<h${lvl} class="md-h">${inlineMd(heading[2])}</h${lvl}>`;
+      } else if (!line.trim()) {
+        html += '<div class="md-gap"></div>';
+      } else {
+        html += `<div>${inlineMd(line)}</div>`;
+      }
+    }
+  }
+  if (inList) html += '</ul>';
+  return html;
+}
+
 function bubble(role, text = '') {
   const el = document.createElement('div');
   el.className = `msg ${role}`;
@@ -150,7 +184,11 @@ async function sendMessage(text) {
         try { ev = JSON.parse(line.slice(6)); } catch { continue; }
         const d = ev.data || {};
 
-        if (ev.type === 'delta') reply.textContent += d.text || '';
+        if (ev.type === 'delta') {
+          reply._raw = (reply._raw || '') + (d.text || '');
+          reply.innerHTML = renderMarkdown(reply._raw);
+          $('messages').scrollTop = $('messages').scrollHeight;
+        }
         else if (ev.type === 'tool_call') {
           const el = document.createElement('div');
           el.className = 'tool';
