@@ -81,13 +81,32 @@ function card(parent, cls, text) {
   return el;
 }
 
-function shortResult(res) {
-  if (res.error) return `✗ ${res.error}${res.reasons ? ' (' + res.reasons.join(', ') + ')' : ''}`;
-  if (res.order) return `✓ order #${res.order.order_id} · ${res.order.status}`;
-  if (res.confirmation_id) return `✓ confirmation ${res.confirmation_id.slice(0, 10)}… total ₹${res.total}`;
-  if (typeof res.total === 'number' && res.items) return `₹${res.total} · ${res.item_count ?? res.items.length} items`;
-  if (typeof res.count === 'number') return `${res.count} results`;
-  return '✓ ok';
+function shortResult(d) {
+  if (d.summary) return d.summary;
+  const res = d.result || {};
+  if (res.error) return `Blocked: ${res.error}${res.reasons ? ' (' + res.reasons.join(', ') + ')' : ''}`;
+  if (res.order) return `Order #${res.order.order_id} placed · ${res.order.status}`;
+  if (res.confirmation_id) return `Confirmation ready · ₹${res.total}`;
+  if (typeof res.total === 'number' && res.items) {
+    const n = res.item_count ?? res.items.length;
+    return `${n} item${n === 1 ? '' : 's'} · ₹${res.total} total`;
+  }
+  if (typeof res.count === 'number') return `${res.count} result${res.count === 1 ? '' : 's'}`;
+  return 'ok';
+}
+
+function toolLabel(d) {
+  if (d.label) return d.label;
+  const a = d.args || {};
+  const n = d.name;
+  if (n === 'search_restaurants') {
+    const bits = [a.cuisine, a.veg_only ? 'veg only' : '', a.max_price ? `under ₹${a.max_price}` : '',
+      a.max_eta ? `within ${a.max_eta} min` : ''].filter(Boolean);
+    return 'Search restaurants' + (bits.length ? ' · ' + bits.join(', ') : '');
+  }
+  if (n === 'get_menu') return `Open menu ${a.restaurant_id || ''}${a.only_safe ? ' · safe dishes only' : ''}`;
+  if (n === 'add_to_cart') return `Add to cart · ${a.dish_id || '?'} × ${a.qty || 1}`;
+  return (n || '').replace(/_/g, ' ');
 }
 
 async function sendMessage(text) {
@@ -124,8 +143,7 @@ async function sendMessage(text) {
         else if (ev.type === 'tool_call') {
           const el = document.createElement('div');
           el.className = 'tool';
-          const args = Object.keys(d.args || {}).length ? JSON.stringify(d.args) : '';
-          el.innerHTML = `<span class="name">⚙ ${escapeHtml(d.name)}</span> <span class="args">${escapeHtml(args)}</span>`;
+          el.innerHTML = `<span class="name">⚙ ${escapeHtml(toolLabel(d))}</span>`;
           trace.appendChild(el);
           toolEls.set(d.name, el);
           $('messages').scrollTop = $('messages').scrollHeight;
@@ -133,8 +151,8 @@ async function sendMessage(text) {
           const el = toolEls.get(d.name);
           if (el) {
             const res = document.createElement('div');
-            res.className = 'result' + (d.result?.error ? ' bad' : '');
-            res.textContent = shortResult(d.result || {});
+            res.className = 'result' + (d.blocked || d.result?.error ? ' bad' : '');
+            res.textContent = '→ ' + shortResult(d);
             el.appendChild(res);
           }
         } else if (ev.type === 'cart') {

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.agent import memory
 from app.agent.llm import GeminiLLM, LLMClient
+from app.agent.format import describe_tool_call, describe_tool_result
 from app.agent.mcp_client import GenieMCPSession
 from app.agent.prompts import build_system_instruction
 
@@ -147,11 +148,18 @@ class GenieAgent:
                     else:
                         result = await _call_tool(session, name, args)
 
-                    yield {"type": "tool_call", "data": {"name": name, "args": args}}
+                    yield {
+                        "type": "tool_call",
+                        "data": {"name": name, "args": args, "label": describe_tool_call(name, args)},
+                    }
                     yield {
                         "type": "tool_result",
-                        "data": {"name": name, "blocked": result.get("error") in ("confirmation_required", "unknown_tool"),
-                                 "result": result},
+                        "data": {
+                            "name": name,
+                            "blocked": result.get("error") in ("confirmation_required", "unknown_tool"),
+                            "summary": describe_tool_result(name, result),
+                            "result": result,
+                        },
                     }
                     result_parts.append({
                         "result": {"name": name, "data": result, "id": call.get("id")}
