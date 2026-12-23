@@ -35,7 +35,7 @@ class GeminiLLM(LLMClient):
         from google.genai import types
         self._types = types
         self.client = genai.Client(api_key=key)
-        self.model = model or MODEL
+        self.model = model or os.getenv("GEMINI_MODEL") or MODEL
 
     def _to_parts(self, parts: list[dict]):
         t = self._types
