@@ -1,5 +1,5 @@
 # Twiggy Genie
-
+(INDIA AI OPEN ACCIOJOB)
 Twiggy's food-ordering platform for AI assistants: a **Commerce API**, a remote **MCP server**, and **Genie**, Twiggy's own streaming web agent — all backed by one seeded catalogue of 120 restaurants and 3,000 dishes across 6 Indian cities.
 
 ```
