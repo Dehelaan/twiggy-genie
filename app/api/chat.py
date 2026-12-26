@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.agent import memory
 from app.agent.agent import GenieAgent, track_live_events
+from app.agent.format import explain_error
 from app.auth import get_current_user, get_db
 from app.db.models import Order, User
 from app.db.session import SessionLocal
@@ -22,19 +23,6 @@ class ChatIn(BaseModel):
 
 def _raw_token(request: Request) -> str:
     return request.headers["authorization"].split(None, 1)[1].strip()
-
-
-def explain_error(exc: BaseException, depth: int = 0) -> str:
-    """Unwrap anyio ExceptionGroups so the real failure is visible in chat."""
-    if depth > 4:
-        return str(exc)
-    parts = [f"{type(exc).__name__}: {exc}"]
-    for sub in getattr(exc, "exceptions", ()) or ():
-        parts.append("  ↳ " + explain_error(sub, depth + 1))
-    cause = exc.__cause__ or exc.__context__
-    if cause is not None and cause is not exc:
-        parts.append("  caused by " + explain_error(cause, depth + 1))
-    return "\n".join(parts)
 
 
 @router.post("/api/chat/stream")

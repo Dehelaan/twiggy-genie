@@ -1,24 +1,26 @@
-"""Genie's tool-calling loop over the shared MCP server.
+"""Genie agent: a LangGraph StateGraph over the shared MCP tools.
 
-Every tool call goes through the real /mcp endpoint with the user's bearer
-token. Guardrails are enforced in the MCP/commerce layer AND here (the
-confirmation-before-order gate is code, not just a prompt instruction).
+The graph is checkpointed to SQLite (`checkpoints.db`) per user, giving
+durable multi-turn memory. Runtime context (chat model, MCP session, SSE event
+queue, system prompt) is passed via config["configurable"].
 """
 import asyncio
-import json
 import os
-import re
 from typing import AsyncIterator
 
+from langchain_core.messages import HumanMessage
+from langgraph.errors import GraphRecursionError
 from sqlalchemy.orm import Session
 
 from app.agent import memory
-from app.agent.llm import GeminiLLM, LLMClient
-from app.agent.format import describe_tool_call, describe_tool_result
+from app.agent.format import explain_error
+from app.agent.graph import CHECKPOINT_DB, _call_tool, build_graph
+from app.agent.llm import build_chat_model, model_name, provider_name
 from app.agent.mcp_client import GenieMCPSession
 from app.agent.prompts import build_system_instruction
 
-MAX_TOOL_ROUNDS = 8
+import re
+
 CONFIRM_RE = re.compile(
     r"\b(yes|yeah|yep|ya|haan|confirm|confirmed|place it|place the order|"
     r"go ahead|proceed|order it|kar do|order kar do)\b",
@@ -44,156 +46,93 @@ def clarification_hint(message: str, cart: dict) -> str:
     return "The request is vague. Ask ONE question about cuisine, dish or mood, then stop."
 
 
-async def _stream_text(text: str, chunk: int = 90) -> AsyncIterator[dict]:
-    """Emit readable streaming deltas for SSE."""
-    if not text:
-        return
-    for i in range(0, len(text), chunk):
-        yield {"type": "delta", "data": {"text": text[i:i + chunk]}}
-        await asyncio.sleep(0)
-
-
-async def _call_tool(session, name: str, args: dict) -> dict:
-    result = await session.call_tool(name, args)
-    if result.structuredContent is not None:
-        return result.structuredContent
-    if result.content:
-        try:
-            return json.loads(result.content[0].text)
-        except (ValueError, AttributeError):
-            return {"ok": True, "text": result.content[0].text}
-    return {"ok": False, "error": "empty_tool_result"}
-
-
 class GenieAgent:
-    def __init__(self, llm: LLMClient | None = None):
-        self.llm = llm or GeminiLLM()
+    def __init__(self, chat_model=None):
+        self.chat_model = chat_model or build_chat_model()
 
     async def run(
         self, db: Session, user, token: str, message: str
     ) -> AsyncIterator[dict]:
         profile = user.profile
-        history = memory.get_history(user.id)
-        contents: list[dict] = []
-
-        for turn in history:
-            contents.append({"role": turn["role"], "parts": [{"text": turn["text"]}]})
+        queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
 
         async with GenieMCPSession(token) as session:
             tools = (await session.list_tools()).tools
             tool_defs = [
-                {"name": t.name, "description": t.description or "", "inputSchema": t.inputSchema}
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description or "",
+                        "parameters": t.inputSchema or {"type": "object", "properties": {}},
+                    },
+                }
                 for t in tools
             ]
-            tool_names = {t.name for t in tools}
-
             cart = await _call_tool(session, "view_cart", {})
-            prefix = build_system_instruction(
+            system_instruction = build_system_instruction(
                 profile, cart, memory.preference_summary(db, user.id),
                 clarification_hint(message, cart),
             )
-
-            contents.append({"role": "user", "parts": [{"text": message}]})
-            memory.append_message(user.id, "user", message)
-
             confirmed = is_explicit_confirmation(message)
-            preview_seen = False
-            placed_order_id = None
-            usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-            tool_call_count = 0
+            config = {
+                "configurable": {
+                    "thread_id": f"user:{user.id}",
+                    "chat_model": self.chat_model,
+                    "tool_defs": tool_defs,
+                    "tool_names": {t.name for t in tools},
+                    "mcp_session": session,
+                    "system_instruction": system_instruction,
+                    "confirmed": confirmed,
+                    "event_queue": queue,
+                },
+                "recursion_limit": 16,
+            }
 
-            for _ in range(MAX_TOOL_ROUNDS):
-                response = await self.llm.generate(contents, prefix, tool_defs)
-                for k, v in (response.usage or {}).items():
-                    usage[k] = usage.get(k, 0) + (v or 0)
+            async def run_graph():
+                try:
+                    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+                    async with AsyncSqliteSaver.from_conn_string(CHECKPOINT_DB) as saver:
+                        graph = build_graph(saver)
+                        result = await graph.ainvoke(
+                            {
+                                "messages": [HumanMessage(content=message)],
+                                "confirmed": confirmed,
+                                "preview_seen": False,
+                                "placed_order_id": None,
+                                "tool_calls": 0,
+                                "usage": {},
+                            },
+                            config=config,
+                        )
+                    await queue.put(("done", {
+                        "usage": result.get("usage") or {},
+                        "tool_calls": result.get("tool_calls", 0),
+                        "order_id": result.get("placed_order_id"),
+                    }))
+                except GraphRecursionError:
+                    text = "I ran out of steps while working on that. Could you try a shorter request?"
+                    for i in range(0, len(text), 90):
+                        await queue.put(("delta", {"text": text[i:i + 90]}))
+                    await queue.put(("done", {"usage": {}, "tool_calls": 0, "order_id": None}))
+                except BaseException as exc:
+                    await queue.put(("error", {"message": explain_error(exc)}))
 
-                if not response.function_calls:
-                    final_text = response.text or "I couldn't complete that. Could you clarify?"
-                    async for delta in _stream_text(final_text):
-                        yield delta
-                    memory.append_message(user.id, "model", final_text)
-                    yield {
-                        "type": "done",
-                        "data": {
-                            "usage": usage,
-                            "tool_calls": tool_call_count,
-                            "order_id": placed_order_id,
-                        },
-                    }
+            task = asyncio.create_task(run_graph())
+            while True:
+                kind, data = await queue.get()
+                if kind == "done":
+                    yield {"type": "done", "data": data}
                     break
-
-                model_parts = [
-                    {"call": {
-                        "name": c["name"], "args": c["args"], "id": c.get("id"),
-                        "thought_signature": c.get("thought_signature"),
-                    }}
-                    for c in response.function_calls
-                ]
-                contents.append({"role": "model", "parts": model_parts})
-                result_parts = []
-
-                for call in response.function_calls:
-                    name, args = call["name"], call["args"]
-                    tool_call_count += 1
-                    if name not in tool_names:
-                        result = {"ok": False, "error": "unknown_tool"}
-                    elif name == "place_order" and not (confirmed and preview_seen):
-                        # Code-level gate: no order without explicit user "yes"
-                        # and a cart preview produced in this turn.
-                        result = {
-                            "ok": False,
-                            "error": "confirmation_required",
-                            "message": "Please confirm with 'yes' before I place the order.",
-                        }
-                    else:
-                        result = await _call_tool(session, name, args)
-
-                    yield {
-                        "type": "tool_call",
-                        "data": {"name": name, "args": args, "label": describe_tool_call(name, args)},
-                    }
-                    yield {
-                        "type": "tool_result",
-                        "data": {
-                            "name": name,
-                            "blocked": result.get("error") in ("confirmation_required", "unknown_tool"),
-                            "summary": describe_tool_result(name, result),
-                            "result": result,
-                        },
-                    }
-                    result_parts.append({
-                        "result": {"name": name, "data": result, "id": call.get("id")}
-                    })
-
-                    if name == "preview_order" and result.get("ok"):
-                        preview_seen = True
-                        yield {"type": "preview", "data": result}
-
-                    if name == "place_order" and result.get("ok"):
-                        placed_order_id = (result.get("order") or {}).get("order_id")
-
-                    if name in ("add_to_cart", "view_cart", "clear_cart") or (
-                        name.startswith("set_") or name.startswith("remove_")
-                    ):
-                        cart = await _call_tool(session, "view_cart", {})
-                        yield {"type": "cart", "data": cart}
-
-                contents.append({"role": "user", "parts": result_parts})
-            else:
-                text = "I ran out of steps while working on that. Could you try a shorter request?"
-                async for delta in _stream_text(text):
-                    yield delta
-                memory.append_message(user.id, "model", text)
-                yield {"type": "done", "data": {"usage": usage, "tool_calls": tool_call_count, "order_id": placed_order_id}}
-                return
+                if kind == "error":
+                    yield {"type": "error", "data": data}
+                    break
+                yield {"type": kind, "data": data}
+            await task
 
 
 async def track_live_events(db: Session, user, order_id: int, max_seconds: int | None = None):
-    """G3: separate SSE stream for live order status.
-
-    Kept out of the chat response so the composer stays usable while an order
-    is PLACED/ACCEPTED/PREPARING (the only window where cancellation is allowed).
-    """
+    """G3: separate SSE stream for live order status."""
     if max_seconds is None:
         max_seconds = int(os.getenv("GENIE_TRACK_SECONDS", "60"))
     from app.services import orders as order_svc

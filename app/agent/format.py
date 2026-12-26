@@ -1,6 +1,19 @@
 """Human-readable labels for tool calls and results (trace display)."""
 
 
+def explain_error(exc: BaseException, depth: int = 0) -> str:
+    """Unwrap anyio ExceptionGroups / chained causes for display in chat."""
+    if depth > 4:
+        return str(exc)
+    parts = [f"{type(exc).__name__}: {exc}"]
+    for sub in getattr(exc, "exceptions", ()) or ():
+        parts.append("  ↳ " + explain_error(sub, depth + 1))
+    cause = exc.__cause__ or exc.__context__
+    if cause is not None and cause is not exc:
+        parts.append("  caused by " + explain_error(cause, depth + 1))
+    return "\n".join(parts)
+
+
 def _money(v) -> str:
     return f"₹{v}"
 

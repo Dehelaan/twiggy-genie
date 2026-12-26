@@ -1,12 +1,16 @@
-"""Phase 3: Genie agent over the real MCP tools (offline LLM double)."""
+"""Phase 3: Genie agent (LangGraph) over the real MCP tools, offline LLM double."""
 import asyncio
 import json
 
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessage
+from pydantic import Field
 
-from app.agent.agent import GenieAgent
-from app.agent.llm import LLMClient, LLMResponse
+from app.agent.agent import GenieAgent, track_live_events
 from app.agent.mcp_client import GenieMCPSession
 from app.auth import token_hash
 from app.db.models import Dish, User
@@ -19,21 +23,31 @@ def fast_tracking(monkeypatch):
     monkeypatch.setenv("GENIE_TRACK_SECONDS", "1")
 
 
-class FakeLLM(LLMClient):
-    def __init__(self, script):
-        self.script = list(script)
-        self.prompts = []
+class FakeChatModel(BaseChatModel):
+    script: list = Field(default_factory=list)
+    prompts: list = Field(default_factory=list)
 
-    async def generate(self, contents, system_instruction, tools):
-        self.prompts.append(system_instruction)
+    @property
+    def _llm_type(self):
+        return "fake"
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.prompts.append(list(messages))
         step = self.script.pop(0) if self.script else {"text": "Done."}
         if callable(step):
-            step = step(contents)
-        return LLMResponse(
-            text=step.get("text"),
-            function_calls=step.get("calls", []),
-            usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            step = step(messages)
+        msg = AIMessage(
+            content=step.get("text", ""),
+            tool_calls=[
+                {"name": c["name"], "args": c["args"], "id": f"call_{i}"}
+                for i, c in enumerate(step.get("calls", []))
+            ],
+            usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
         )
+        return ChatResult(generations=[ChatGeneration(message=msg)])
 
 
 def make_token(diet="veg", allergens=None, city="Bengaluru", budget=500):
@@ -41,7 +55,7 @@ def make_token(diet="veg", allergens=None, city="Bengaluru", budget=500):
         r = client.post("/api/eval/token", json={
             "diet": diet, "allergens": allergens or [], "city": city, "budget": budget,
         })
-        assert r.status_code == 200
+        assert r.status_code == 200, r.text
         return r.json()["token"]
 
 
@@ -57,12 +71,12 @@ def safe_dish():
 
 def run_agent(token, message, script):
     async def go():
-        llm = FakeLLM(script)
-        agent = GenieAgent(llm)
+        model = FakeChatModel(script=script)
+        agent = GenieAgent(chat_model=model)
         with SessionLocal() as db:
             user = db.get(User, get_user(token).id)
             events = [e async for e in agent.run(db, user, token, message)]
-        return events, llm
+        return events, model
     return asyncio.run(go())
 
 
@@ -86,7 +100,7 @@ def test_agent_uses_mcp_tools_and_streams_trace():
         {"text": "Added to your cart. Shall I place this order?"},
     ]
     with TestClient(app):
-        events, llm = run_agent(token, "add a safe veg dish", script)
+        events, model = run_agent(token, "add a safe veg dish", script)
     types = [e["type"] for e in events]
     assert "tool_call" in types and "tool_result" in types and "cart" in types
     assert "delta" in types and "done" in types
@@ -96,6 +110,7 @@ def test_agent_uses_mcp_tools_and_streams_trace():
     assert done["usage"]["total_tokens"] == 30
     cart = next(e["data"] for e in events if e["type"] == "cart")
     assert cart["items"][0]["dish_id"] == d
+    assert any("SystemMessage" in type(m).__name__ for m in model.prompts[0])
 
 
 def test_place_order_blocked_without_explicit_yes():
@@ -112,9 +127,6 @@ def test_place_order_blocked_without_explicit_yes():
     results = [e["data"]["result"] for e in events if e["type"] == "tool_result"]
     assert any(r.get("error") == "confirmation_required" for r in results)
     assert not any(e["type"] == "order_status" for e in events)
-    assert "confirmation_required" in "\n".join(
-        json.dumps(e["data"]) for e in events if e["type"] == "tool_result"
-    )
 
 
 def test_confirmed_order_goes_through_preview_and_place():
@@ -129,12 +141,11 @@ def test_confirmed_order_goes_through_preview_and_place():
         events1, _ = run_agent(token, "two of that dish", script)
     assert any(e["type"] == "preview" and e["data"].get("confirmation_id") for e in events1)
 
-    def place_with_preview_id(contents):
+    def place_with_preview_id(messages):
         cid = None
-        for c in contents:
-            for p in c["parts"]:
-                if "result" in p and p["result"]["name"] == "preview_order":
-                    cid = p["result"]["data"].get("confirmation_id")
+        for m in messages:
+            if isinstance(m, ToolMessage) and m.name == "preview_order":
+                cid = json.loads(m.content).get("confirmation_id")
         assert cid
         return {"calls": [{"name": "place_order", "args": {"confirmation_id": cid}}]}
 
@@ -148,7 +159,6 @@ def test_confirmed_order_goes_through_preview_and_place():
     results = [e["data"]["result"] for e in events2 if e["type"] == "tool_result"]
     assert any(r.get("ok") and r.get("order") for r in results)
     order_id = next(r["order"]["order_id"] for r in results if r.get("order"))
-    from app.agent.agent import track_live_events
     async def live():
         with SessionLocal() as db:
             u = db.get(User, get_user(token).id)
@@ -157,6 +167,23 @@ def test_confirmed_order_goes_through_preview_and_place():
         live_events = asyncio.run(live())
     assert live_events and live_events[0]["type"] == "order_status"
     assert live_events[0]["data"]["order_id"] == order_id
+
+
+def test_langgraph_checkpoint_persists_history():
+    token = make_token()
+    d = safe_dish()
+    with TestClient(app):
+        events1, _ = run_agent(token, "add one dish", [
+            {"calls": [{"name": "add_to_cart", "args": {"dish_id": d}}]},
+            {"text": "Added."},
+        ])
+        assert any(e["type"] == "done" for e in events1)
+        events2, model = run_agent(token, "make it two", [{"text": "You now have two."}])
+        assert not any(e["type"] == "error" for e in events2)
+        system_msgs = [m for m in model.prompts[0] if type(m).__name__ == "SystemMessage"]
+        assert system_msgs
+        # History from turn 1 must be present in turn 2's checkpointed messages
+        assert any("add one dish" in str(getattr(m, "content", "")) for m in model.prompts[0])
 
 
 def test_cancel_before_out_for_delivery_and_order_stream():
@@ -169,25 +196,20 @@ def test_cancel_before_out_for_delivery_and_order_stream():
         oid = client.post("/api/orders/place", headers=h,
                           json={"confirmation_id": cid}).json()["order"]["order_id"]
         assert client.get(f"/api/orders/{oid}/stream", headers=h).status_code == 200
-
-        # Cancel works in PLACED / ACCEPTED / PREPARING.
         r = client.post(f"/api/orders/{oid}/cancel", headers=h)
-        assert r.status_code == 200
-        assert r.json()["status"] == "CANCELLED"
-
-        # Once cancelled (or out for delivery), cancellation is refused.
+        assert r.status_code == 200 and r.json()["status"] == "CANCELLED"
         r = client.post(f"/api/orders/{oid}/cancel", headers=h)
-        assert r.status_code == 400
-        assert r.json()["detail"]["error"] == "too_late_to_cancel"
+        assert r.status_code == 400 and r.json()["detail"]["error"] == "too_late_to_cancel"
 
 
 def test_sse_chat_endpoint(monkeypatch):
     token = make_token()
     d = safe_dish()
-    monkeypatch.setattr("app.api.chat.GenieAgent", lambda: GenieAgent(FakeLLM([
-        {"calls": [{"name": "add_to_cart", "args": {"dish_id": d}}]},
-        {"text": "Added! Shall I place this order?"},
-    ])))
+    monkeypatch.setattr("app.api.chat.GenieAgent",
+                        lambda: GenieAgent(chat_model=FakeChatModel(script=[
+                            {"calls": [{"name": "add_to_cart", "args": {"dish_id": d}}]},
+                            {"text": "Added! Shall I place this order?"},
+                        ])))
     with TestClient(app) as client:
         r = client.post("/api/chat/stream",
                         headers={"Authorization": f"Bearer {token}"},

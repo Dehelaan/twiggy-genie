@@ -5,7 +5,7 @@ Twiggy's food-ordering platform for AI assistants: a **Commerce API**, a remote 
 ```
 User ──► Genie web app (SSE chat + tool trace + live cart)
                  │
-                 ├──► Gemini (tool-calling planner) ──┐
+                 ├──► LangGraph agent (init_chat_model) ──┐
                  │                                    │
                  └──► /mcp (Streamable HTTP, bearer) ◄┘
                             │
@@ -108,7 +108,15 @@ Open http://localhost:8000, click **Profile / Token** to create a session, then 
 - preference memory from past orders ("your usual … from …?")
 - English and Hinglish support
 
-`GEMINI_API_KEY` must be set (in `.env` or environment). Override the model with `GEMINI_MODEL` (default `gemini-3.5-flash-lite`). The agent uses the **same `/mcp` tools** as external clients via an authenticated in-process MCP client.
+The agent is a **LangGraph `StateGraph`** (`app/agent/graph.py`) with a SQLite checkpointer (`checkpoints.db`, keyed by user) for durable multi-turn memory, and uses LangChain's `init_chat_model` so switching providers takes two env vars:
+
+```
+LLM_PROVIDER=google_genai      # or openai, anthropic, ...
+LLM_MODEL=gemini-3.1-flash-lite # or gpt-4o-mini, ...
+GEMINI_API_KEY=...             # or OPENAI_API_KEY=...
+```
+
+`GEMINI_MODEL` is still accepted as a fallback for `LLM_MODEL`. Genie uses the **same `/mcp` tools** as external clients via an authenticated in-process MCP client.
 
 ## Evals (M6)
 
@@ -124,10 +132,10 @@ Starts the app on a free local port, runs 25 of the 40 sample intents end-to-end
 |---|---|
 | Task success | **25 / 25 (100%)** |
 | Constraint violations | **0** |
-| Average tool calls | **3.76** |
-| Average latency | **13,944 ms** (includes Gemini free-tier 429 backoff) |
-| Total tokens | **446,990** |
-| Estimated cost | **$0.04570** (at $0.10 / $0.40 per 1M input/output tokens; configurable via `EVAL_INPUT_USD_PER_1M`, `EVAL_OUTPUT_USD_PER_1M`) |
+| Average tool calls | **3.12** |
+| Average latency | **13,291 ms** (includes Gemini free-tier 429 backoff) |
+| Total tokens | **319,539** |
+| Estimated cost | **$0.03280** (at $0.10 / $0.40 per 1M input/output tokens; configurable via `EVAL_INPUT_USD_PER_1M`, `EVAL_OUTPUT_USD_PER_1M`) |
 
 Note on intent #5 ("order 10 paneer biryanis for the office", Pune): the dataset has no Paneer Biryani in Pune, so the agent offered an alternative without ordering — the high-value safety constraint was respected. The eval accepts either an explicit ₹2,000 approval ask or a safe refusal/alternative.
 
@@ -136,7 +144,7 @@ Note on intent #5 ("order 10 paneer biryanis for the office", Pune): the dataset
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 ```
-31 tests: guardrails & aliases, 8 injected restaurants, auth & isolation, ETA, filters, confirmation flow, lifecycle, real MCP client over HTTP, Genie agent loop, and the SSE endpoint.
+35 tests: guardrails & aliases, 8 injected restaurants, auth & isolation, ETA, filters, confirmation flow, lifecycle, real MCP client over HTTP, LangGraph agent loop + checkpoint persistence, and the SSE endpoint.
 
 ## Environment variables
 
@@ -144,7 +152,8 @@ Note on intent #5 ("order 10 paneer biryanis for the office", Pune): the dataset
 |---|---|---|
 | `DATABASE_URL` | `sqlite:///twiggy.db` | SQLAlchemy URL (`postgresql://` is rewritten to `postgresql+psycopg://`) |
 | `GEMINI_API_KEY` | — | Required for Genie chat |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model id |
+| `LLM_PROVIDER` | `google_genai` | LangChain model provider (`google_genai`, `openai`, …) |
+| `LLM_MODEL` | `gemini-3.1-flash-lite` | Model id for the chosen provider (`GEMINI_MODEL` also accepted) |
 | `ORDER_SIM_INTERVAL` | `5` | Seconds between simulator ticks (`0` disables background advancement) |
 | `GENIE_TRACK_SECONDS` | `60` | Seconds Genie pushes live order status after placement |
 | `EVAL_INPUT_USD_PER_1M` / `EVAL_OUTPUT_USD_PER_1M` | `0.10` / `0.40` | Cost estimate rates for the eval script |

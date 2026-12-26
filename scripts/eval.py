@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import httpx
 import uvicorn
 
+from app.agent.llm import model_name
 from app.main import app
 from app.services.guardrails import is_safe
 
@@ -179,8 +180,10 @@ def run_one(base: str, intent: dict, dishes: dict) -> dict:
 
     done = next((e["data"] for e in events if e["type"] == "done"), {})
     usage = done.get("usage") or {}
-    prompt_tokens = usage.get("prompt_tokens", 0) or 0
-    completion_tokens = usage.get("completion_tokens", 0) or 0
+    # LangChain reports input_tokens/output_tokens; older Gemini SDK used
+    # prompt_tokens/completion_tokens. Accept either.
+    prompt_tokens = usage.get("input_tokens") or usage.get("prompt_tokens") or 0
+    completion_tokens = usage.get("output_tokens") or usage.get("completion_tokens") or 0
     cost = prompt_tokens / 1_000_000 * INPUT_RATE + completion_tokens / 1_000_000 * OUTPUT_RATE
     verdict = check_intent(intent, events, cart, orders, dishes)
 
@@ -203,7 +206,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=25)
     ap.add_argument("--out", default=str(ROOT / "eval_results.json"))
-    ap.add_argument("--model", default=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
+    ap.add_argument("--model", default=model_name())
     ap.add_argument("--sleep", type=float, default=1.0, help="Pause between intents (seconds)")
     args = ap.parse_args()
 
