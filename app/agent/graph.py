@@ -11,6 +11,8 @@ queue, system prompt) is passed through `config["configurable"]` and is never
 checkpointed.
 """
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Annotated, TypedDict
 
@@ -24,7 +26,11 @@ from app.services.guardrails import HIGH_VALUE_THRESHOLD
 CART_TOOLS = {"add_to_cart", "view_cart", "clear_cart"}
 CART_WRITE_TOOLS = {"add_to_cart", "clear_cart", "set_qty", "remove_item"}
 ROOT = Path(__file__).resolve().parents[2]
-CHECKPOINT_DB = str(ROOT / "checkpoints.db")
+# On Vercel the app directory is read-only; keep checkpoints in /tmp instead.
+if os.getenv("VERCEL") or not os.access(ROOT, os.W_OK):
+    CHECKPOINT_DB = str(Path(tempfile.gettempdir()) / "checkpoints.db")
+else:
+    CHECKPOINT_DB = str(ROOT / "checkpoints.db")
 
 
 class GenieState(TypedDict):

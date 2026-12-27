@@ -415,7 +415,10 @@ from app.agent.mcp_client import set_asgi_app  # noqa: E402
 
 app.include_router(chat_router)
 STATIC = Path(__file__).resolve().parents[1] / "static"
-STATIC.mkdir(exist_ok=True)
+try:
+    STATIC.mkdir(exist_ok=True)
+except OSError:  # read-only deployment filesystem; static/ is bundled anyway
+    pass
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
 

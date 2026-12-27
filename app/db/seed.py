@@ -23,6 +23,17 @@ def upsert(session, model, filename: str) -> None:
     del existing
 
 
+def seed_missing(session, model, filename: str) -> None:
+    """Populate a catalogue table only when it is empty.
+
+    Used on serverless cold starts so a freshly provisioned Postgres database
+    or an ephemeral /tmp SQLite file has the full catalogue without rewriting
+    existing rows on every request.
+    """
+    if session.scalar(select(func.count()).select_from(model)) == 0:
+        upsert(session, model, filename)
+
+
 def main() -> None:
     Base.metadata.create_all(engine)
     with SessionLocal.begin() as session:
