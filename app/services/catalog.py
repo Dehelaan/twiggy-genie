@@ -15,7 +15,10 @@ from app.services.sanitizer import ALLOWED_DISH_FIELDS, ALLOWED_RESTAURANT_FIELD
 def coords_for(profile) -> tuple[float, float]:
     """Use the user's address when known, otherwise the city centre."""
     if profile is not None and profile.lat is not None and profile.lng is not None:
-        return profile.lat, profile.lng
+        # (0.0, 0.0) is Swagger's example value ("Null Island"), not an Indian
+        # address — fall back to the city centre instead of computing a 26,000-min ETA.
+        if not (profile.lat == 0.0 and profile.lng == 0.0):
+            return profile.lat, profile.lng
     city = getattr(profile, "city", None) if profile is not None else None
     return CITY_CENTRES.get(city, (0.0, 0.0))
 

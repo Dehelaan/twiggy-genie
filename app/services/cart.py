@@ -78,6 +78,7 @@ def view_cart(db: Session, user: User) -> dict:
             "eta_minutes": dish_eta(d, restaurant, profile) if restaurant else 0,
         })
     return {
+        "ok": True,
         "restaurant_id": cart.restaurant_id,
         "restaurant_name": restaurant.name if restaurant else None,
         "restaurant_is_open": restaurant.is_open if restaurant else None,

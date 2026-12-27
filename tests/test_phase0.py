@@ -184,6 +184,39 @@ def test_eta_uses_user_address_and_veg_filter():
     assert near_eta <= centre_eta
 
 
+def test_patch_cart_item_returns_200_on_success():
+    t = token("veg", [])
+    d = safe_dish(t)
+    r = client.post("/api/cart/items", headers=auth(t), json={"dish_id": d["dish_id"], "qty": 1})
+    assert r.status_code == 200
+    r = client.patch(f"/api/cart/items/{d['dish_id']}", headers=auth(t), json={"qty": 4})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["items"][0]["qty"] == 4
+    assert body["item_count"] == 4
+    r = client.delete(f"/api/cart/items/{d['dish_id']}", headers=auth(t))
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert r.json()["item_count"] == 0
+    r = client.delete("/api/cart", headers=auth(t))
+    assert r.status_code == 200 and r.json()["ok"] is True
+
+
+def test_zero_coords_fall_back_to_city_centre():
+    r = client.post("/api/eval/token", json={
+        "diet": "veg", "allergens": [], "city": "Delhi",
+        "address": "string", "lat": 0.0, "lng": 0.0,
+    })
+    assert r.status_code == 200
+    t = r.json()["token"]
+    cart = client.get("/api/cart", headers=auth(t)).json()
+    # Adding a dish should compute ETA from Delhi, not (0, 0) in the Gulf of Guinea.
+    d = client.get("/dishes", params={"city": "Delhi", "diet": "veg"}).json()[0]
+    added = client.post("/api/cart/items", headers=auth(t),
+                        json={"dish_id": d["dish_id"]}).json()
+    assert added["items"][0]["eta_minutes"] < 120
+
+
 def test_per_user_isolation():
     t1 = token("veg", ["peanut"])
     t2 = token("nonveg")
