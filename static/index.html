@@ -10,10 +10,11 @@
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
+  <div class="snow-layer" id="snowLayer" aria-hidden="true"></div>
   <div id="liveRegion" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <header class="site-header" id="siteHeader">
-    <div class="brand">Genie <span>by Twiggy</span></div>
+    <div class="brand">Genie <span>by Twiggy</span><svg class="snowflake" viewBox="0 0 24 24" fill="none" stroke="#DCEEF7" stroke-width="2" stroke-linecap="round" role="img" aria-label="Winter"><path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9L4.9 19.1"/></svg></div>
     <nav class="header-nav" id="headerNav" hidden>
       <span class="deliver-to" id="deliverTo"></span>
       <button id="ordersBtn" class="nav-btn" type="button">Orders</button>
@@ -24,6 +25,7 @@
   <!-- First visit / onboarding -->
   <main id="onboarding" class="onboarding">
     <div class="onboard-intro">
+      <div class="season-note">Winter &amp; New Year · warm meals, delivered</div>
       <h1>Good food, without the small print.</h1>
       <p>Tell Genie what you feel like. It remembers your diet, avoids your allergens and keeps you inside your budget.</p>
       <div class="onboard-examples" id="onboardExamples">

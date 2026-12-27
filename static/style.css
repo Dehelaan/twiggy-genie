@@ -1,7 +1,9 @@
 /* Genie by Twiggy — the order ticket design system */
 :root {
-  --ground: #F4F3F6;
+  --ground: #EDF3F8;          /* winter frost */
   --surface: #FFFFFF;
+  --pine: #14532D;
+  --berry: #9B2335;
   --ink: #2A1533;
   --ink-soft: #6A5F70;
   --brinjal: #4B1D5E;
@@ -30,6 +32,24 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 [hidden] { display: none !important; }
 .num { font-variant-numeric: tabular-nums; }
 .muted { color: var(--ink-soft); font-size: 14px; }
+
+/* Winter / Christmas / New Year — flat colours, CSS-only snow */
+.snow-layer { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+.snow-flake { position: absolute; top: -12px; width: 6px; height: 6px; border-radius: 50%;
+  background: #FFFFFF; border: 1px solid #D7E5F0; opacity: .9;
+  animation: snowfall var(--fall, 18s) linear var(--delay, 0s) infinite; }
+@keyframes snowfall {
+  0% { transform: translate3d(0, -12px, 0); }
+  100% { transform: translate3d(var(--drift, 24px), 105vh, 0); }
+}
+.site-header, .onboarding, .app, .sheet-overlay, .side-sheet, .bottom-sheet { position: relative; z-index: 1; }
+.site-header { box-shadow: inset 0 -3px 0 var(--pine), inset 0 -6px 0 var(--berry), inset 0 -9px 0 var(--haldi); }
+.brand .snowflake { width: 16px; height: 16px; margin-left: 8px; vertical-align: -2px; }
+.season-note { display: inline-block; margin-bottom: 12px; padding: 3px 10px;
+  background: var(--pine); color: #fff; border-radius: 999px; font-size: 13px; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) {
+  .snow-flake { animation: none; opacity: .55; }
+}
 
 /* Header */
 .site-header {
@@ -99,8 +119,15 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   gap: clamp(20px, 4vw, 48px); width: min(1360px, 100%); margin: 0 auto;
   padding: 24px clamp(16px, 4vw, 40px); min-height: 0; }
 .conversation { display: flex; flex-direction: column; min-height: 0; position: relative; }
-.messages { flex: 1; overflow-y: auto; padding: 8px 4px 20px;
-  display: flex; flex-direction: column; gap: 20px; max-width: 680px; width: 100%; }
+.messages { flex: 1; overflow-y: auto; padding: 8px 0 12px;
+  display: flex; flex-direction: column; gap: 20px; width: 100%;
+  scrollbar-width: thick; scrollbar-color: #C8C0D0 transparent; }
+.messages::-webkit-scrollbar { width: 14px; }
+.messages::-webkit-scrollbar-track { background: transparent; }
+.messages::-webkit-scrollbar-thumb { background: #C8C0D0; border-radius: 7px;
+  border: 3px solid var(--ground); }
+.messages::-webkit-scrollbar-thumb:hover { background: var(--ink-soft); }
+.greeting, .msg-genie { max-width: 680px; }
 .greeting h1 { margin: 0 0 8px; font-size: clamp(26px, 3vw, 34px); font-weight: 800; letter-spacing: -0.02em; }
 .greeting p { margin: 0 0 18px; color: var(--ink-soft); }
 .usual-suggestion { margin-top: 20px; padding: 14px 16px; background: var(--surface);
@@ -109,7 +136,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   font-weight: 800; text-decoration: underline; min-height: 44px; padding: 0 4px; }
 
 /* Messages — user right in brinjal, Genie plain text */
-.msg-user { align-self: flex-end; max-width: 78%; background: var(--brinjal);
+.msg-user { align-self: flex-end; max-width: min(78%, 680px); background: var(--brinjal);
   color: #fff; padding: 12px 16px; border-radius: 12px 12px 2px 12px; white-space: pre-wrap; }
 .msg-genie { align-self: flex-start; max-width: 100%; white-space: normal; }
 .msg-genie p { margin: 0 0 10px; }

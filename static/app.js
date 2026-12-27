@@ -54,6 +54,34 @@ const state = {
   onboardDiet: 'veg', onboardAllergens: new Set(), authMode: 'guest',
 };
 
+/* Dish metadata cache (public catalogue data, used for food marks & spice meters) */
+const DISH_CACHE_KEY = 'twiggy_dish_info';
+function loadDishCache() {
+  try { state.dishInfo = JSON.parse(localStorage.getItem(DISH_CACHE_KEY) || '{}') || {}; }
+  catch { state.dishInfo = {}; }
+}
+function saveDishCache() {
+  try {
+    const keys = Object.keys(state.dishInfo);
+    const trimmed = keys.length > 600
+      ? Object.fromEntries(keys.slice(-600).map(k => [k, state.dishInfo[k]])) : state.dishInfo;
+    localStorage.setItem(DISH_CACHE_KEY, JSON.stringify(trimmed));
+    state.dishInfo = trimmed;
+  } catch { /* storage unavailable */ }
+}
+async function ensureDishInfo() {
+  const rid = state.cart?.restaurant_id;
+  if (!rid) return;
+  const ids = (state.cart?.items || []).map(i => i.dish_id);
+  if (ids.length && ids.every(id => state.dishInfo[id])) return;
+  const r = await api(`/restaurants/${encodeURIComponent(rid)}/menu`);
+  if (!r.ok || !r.data) return;
+  if (r.data.restaurant?.name) state.restNames[rid] = r.data.restaurant.name;
+  for (const d of (r.data.menu || [])) state.dishInfo[d.id] = d;
+  saveDishCache();
+  renderTicket();
+}
+
 /* ---------- Helpers ---------- */
 function announce(text) {
   const el = $('liveRegion');
@@ -200,10 +228,11 @@ async function finishOnboarding(result) {
   try { localStorage.setItem('twiggy_token', result.token); } catch { /* ignore */ }
   state.user = (await api('/api/me')).data;
   state.cart = (await api('/api/cart')).data;
-  state.dishInfo = {}; state.restNames = {};
+  state.restNames = {};
   loadHistory();
   await refreshOrders();
   showApp();
+  await ensureDishInfo();
   if (state.pendingStartMessage) {
     const msg = state.pendingStartMessage;
     state.pendingStartMessage = null;
@@ -479,6 +508,7 @@ async function cartAction(act, dish, delta) {
     state.cart = fresh.ok ? fresh.data : { items: [], total: 0, item_count: 0 };
     state.ticket = 'empty'; renderTicket();
   }
+  await ensureDishInfo();
 }
 function ticketError(msg) {
   const el = $('ticketBody').querySelector('#ticketInlineError') || $('ticketSheetBody').querySelector('#ticketInlineError');
@@ -497,6 +527,7 @@ function plainStep(ev) {
     const rn = result.restaurant?.name || restName(args.restaurant_id);
     if (result.restaurant?.name) state.restNames[args.restaurant_id] = result.restaurant.name;
     for (const d of (result.menu || [])) state.dishInfo[d.id] = d;
+    saveDishCache();
     return `Looked at ${rn}'s menu`;
   }
   if (name === 'add_to_cart') {
@@ -633,6 +664,7 @@ async function runTurn(text, genie) {
       state.cart = d; state.cartChangedInTurn = true;
       if (state.ticket !== 'placing') state.ticket = 'cart';
       renderTicket();
+      ensureDishInfo();
     } else if (ev.type === 'preview') {
       state.pendingPreview = d;
     } else if (ev.type === 'delta') {
@@ -742,7 +774,8 @@ function renderGreeting() {
   const usual = latest
     ? `<div class="usual-suggestion">Your usual from ${esc(latest.restaurant_name || restName(latest.restaurant_id))}?
          <button type="button" id="usualBtn">Order it again</button></div>` : '';
-  $('greeting').innerHTML = `<h1>Namaste, I'm Genie</h1>
+  $('greeting').innerHTML = `<div class="season-note">Winter &amp; New Year · warm meals, delivered</div>
+    <h1>Namaste, I'm Genie</h1>
     <p>Tell me what you feel like. I'll check your food rules before anything reaches the ticket.</p>
     <div class="onboard-examples">${examples.map(e =>
       `<button type="button" data-example="${esc(e)}">${esc(e)}</button>`).join('')}</div>${usual}`;
@@ -755,6 +788,22 @@ function showApp() {
 }
 
 /* ---------- Event wiring ---------- */
+function createSnow() {
+  const layer = $('snowLayer');
+  if (!layer) return;
+  const parts = [];
+  for (let i = 0; i < 26; i++) {
+    const left = (i * 37 + 11) % 100;
+    const size = 4 + (i % 4) * 2;
+    const fall = 14 + (i % 7) * 2.2;
+    const delay = -((i * 1.7) % fall);
+    const drift = (i % 2 ? 1 : -1) * (12 + (i % 5) * 8);
+    parts.push(`<span class="snow-flake" style="left:${left}%;width:${size}px;height:${size}px;--fall:${fall}s;--delay:${delay}s;--drift:${drift}px"></span>`);
+  }
+  layer.innerHTML = parts.join('');
+}
+createSnow();
+loadDishCache();
 $('onboardCity').innerHTML = Object.keys(CITIES).map(c => `<option>${c}</option>`).join('');
 renderOnboardStep();
 
@@ -915,6 +964,7 @@ $('accountBody').addEventListener('submit', async (e) => {
   if (orders.ok) state.orders = orders.data.orders || [];
   loadHistory();
   showApp();
+  await ensureDishInfo();
   const active = state.orders.find(o => !['DELIVERED', 'CANCELLED'].includes(o.status));
   if (active) {
     startTracking(active.order_id);
