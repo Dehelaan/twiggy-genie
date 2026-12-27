@@ -373,8 +373,8 @@ def advance(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Manual step for the simulator (also advances automatically every few seconds)."""
-    result = order_svc.advance_by_id(db, order_id)
+    """Owner-only manual step for the simulator (also advances automatically)."""
+    result = order_svc.advance_by_id(db, user, order_id)
     if not result.get("ok"):
         raise HTTPException(status_code=404, detail=result)
     return result

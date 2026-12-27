@@ -64,6 +64,8 @@ def preview_order(db: Session, user: User, approved: bool = False) -> dict:
     items, total = cart_snapshot(cart)
     if not items:
         return {"ok": False, "error": "empty_cart"}
+    if total <= 0:
+        return {"ok": False, "error": "invalid_total", "total": total}
 
     violations = validate_cart(db, cart, user.profile)
     if violations:
@@ -120,13 +122,16 @@ def place_order(db: Session, user: User, confirmation_id: str) -> dict:
     if cart_hash(user.id, cart) != confirmation.cart_hash:
         return {"ok": False, "error": "cart_changed"}
 
+    items, cart_total = cart_snapshot(cart)
+    if confirmation.total <= 0 or cart_total <= 0 or confirmation.total != cart_total:
+        return {"ok": False, "error": "invalid_total", "total": cart_total}
+
     violations = validate_cart(db, cart, user.profile)
     if violations:
         return {"ok": False, "error": violations[0]["error"], "violations": violations}
 
     restaurant = db.get(Restaurant, cart.restaurant_id)
 
-    items, _ = cart_snapshot(cart)
     order = Order(
         user_id=user.id,
         restaurant_id=cart.restaurant_id,
@@ -188,16 +193,21 @@ def advance_order(db: Session, order: Order) -> bool:
     return True
 
 
-def advance_by_id(db: Session, order_id: int) -> dict:
+def advance_by_id(db: Session, user: User, order_id: int) -> dict:
+    """Owner-only manual step for the simulator; never exposes order items."""
     order = db.get(Order, order_id)
-    if order is None:
+    if order is None or order.user_id != user.id:
         return {"ok": False, "error": "order_not_found"}
     changed = advance_order(db, order)
     if changed:
         order.status_changed_at = utcnow()
         db.commit()
-        db.refresh(order)
-    return {"ok": True, "changed": changed, **order_dict(db, order)}
+    return {
+        "ok": True,
+        "changed": changed,
+        "order_id": order.id,
+        "status": order.status,
+    }
 
 
 def simulate(db: Session) -> int:

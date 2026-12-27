@@ -21,11 +21,32 @@ from app.agent.prompts import build_system_instruction
 
 import re
 
-CONFIRM_RE = re.compile(
-    r"\b(yes|yeah|yep|ya|haan|confirm|confirmed|place it|place the order|"
-    r"go ahead|proceed|order it|kar do|order kar do)\b",
+# Any negation anywhere disqualifies a message, even alongside "yes".
+NEGATION_RE = re.compile(
+    r"\b(no|not|nope|nah|na|never|don't|dont|do not|won't|wont|will not|"
+    r"can't|cant|cannot|stop|cancel|hold|wait|later|nahi|nahin|mat)\b",
     re.I,
 )
+# Only short, unambiguous confirmations are accepted (an optional echoed amount
+# must match the amount shown; that check lives in the graph).
+CONFIRM_RE = re.compile(
+    r"^\s*(?:"
+    r"yes|yeah|yep|yup|ya|haan|haa|han|"
+    r"(?:yes|haan|haa|sure|okay|ok|i)\s*[,.]?\s*"
+    r"(?:please|confirm|approve|place it|place the order|go ahead|proceed|order it|"
+    r"do it|kar do|order kar do)|"
+    r"yes\s*[,.]?\s*i\s+confirm|"
+    r"confirm|confirmed|i confirm|"
+    r"place it|place the order|go ahead|proceed|order it|kar do|order kar do|"
+    r"approve|approved|i approve"
+    r")"
+    r"(?:\s*[,.]?\s*(?:for|of|at|total(?:ing)?|amount)?\s*(?:₹|rs\.?|inr)?\s*[\d,]+)?"
+    r"\s*[.!?]*\s*$",
+    re.I,
+)
+AMOUNT_RE = re.compile(r"(?:₹|rs\.?|inr)?\s*([\d,]+)\s*$", re.I)
+MAX_CONFIRM_CHARS = 60
+MAX_CONFIRM_WORDS = 8
 VAGUE_RE = re.compile(
     r"^\s*(something nice|surprise me|anything|make it two|make it 2|something|"
     r"order something|kuch bhi)\s*[.!?]*$",
@@ -33,8 +54,19 @@ VAGUE_RE = re.compile(
 )
 
 
+def mentioned_amount(message: str) -> int | None:
+    """Return the rupee amount echoed in a short confirmation, if any."""
+    match = AMOUNT_RE.search((message or "").strip())
+    return int(match.group(1).replace(",", "")) if match else None
+
+
 def is_explicit_confirmation(message: str) -> bool:
-    return bool(CONFIRM_RE.search(message or ""))
+    text = (message or "").strip()
+    if not text or len(text) > MAX_CONFIRM_CHARS or len(text.split()) > MAX_CONFIRM_WORDS:
+        return False
+    if "?" in text or NEGATION_RE.search(text):
+        return False
+    return bool(CONFIRM_RE.match(text))
 
 
 def clarification_hint(message: str, cart: dict) -> str:
@@ -84,6 +116,7 @@ class GenieAgent:
                     "mcp_session": session,
                     "system_instruction": system_instruction,
                     "confirmed": confirmed,
+                    "message": message,
                     "event_queue": queue,
                 },
                 "recursion_limit": 16,
@@ -96,9 +129,11 @@ class GenieAgent:
                         graph = build_graph(saver)
                         result = await graph.ainvoke(
                             {
+                                # Only per-turn keys are passed here; the pending
+                                # confirmation and high-value approval live in the
+                                # checkpoint and must survive between turns.
                                 "messages": [HumanMessage(content=message)],
                                 "confirmed": confirmed,
-                                "preview_seen": False,
                                 "placed_order_id": None,
                                 "tool_calls": 0,
                                 "usage": {},

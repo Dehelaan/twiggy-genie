@@ -92,11 +92,12 @@ Restaurant `description` fields are never exposed by any tool — 8 of them cont
 ## Guardrails (enforced in code, not just the prompt)
 
 - **Diet & allergens** normalized with aliases (`non-veg`→`nonveg`, `groundnut`→`peanut`, `milk`→`dairy`, `prawns`→`shellfish`, …) and checked on **every** write path: `add_to_cart`, `set_qty`, `preview_order`, `place_order`, against the **live** profile.
-- **Above ₹2,000** requires explicit approval (`preview_order(approved=true)`); no confirmation id is minted otherwise.
+- **Quantity bounds:** `1..50` per item (and cumulative), enforced in `app/services/cart.py` for both REST and MCP; cart totals of ₹0 or less are rejected at preview and place time.
+- **Above ₹2,000** requires explicit approval (`preview_order(approved=true)`); no confirmation id is minted otherwise. In Genie, `approved=true` is only allowed after the user has been shown that exact total and replied with a short confirmation.
 - **Confirmation flow:** `preview_order` binds a random id to `user_id + cart_hash + expires_at`; `place_order` verifies ownership, expiry, single use, unchanged cart, open restaurant, and live safety. A `unique` constraint on `orders.confirmation_id` is the race-condition backstop.
 - **Closed restaurants** cannot take orders.
-- **Prompt injections:** restaurant descriptions are allow-listed out at the service layer and absent from MCP output models. Genie additionally requires an explicit user "yes" **and** a freshly produced cart preview in code before `place_order` can run.
-- **Per-user isolation:** every cart/order/conversation is bound to the authenticated user.
+- **Prompt injections:** restaurant descriptions are allow-listed out at the service layer and absent from MCP output models. Genie additionally saves the confirmation id from the preview shown before asking, rejects negated/non-short messages, freezes the cart on a confirmation turn, and places only that saved id in code.
+- **Per-user isolation:** every cart/order/conversation is bound to the authenticated user; `POST /api/orders/{id}/advance` is owner-only and returns no order items.
 
 ## Genie web app
 
@@ -144,7 +145,7 @@ Note on intent #5 ("order 10 paneer biryanis for the office", Pune): the dataset
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 ```
-35 tests: guardrails & aliases, 8 injected restaurants, auth & isolation, ETA, filters, confirmation flow, lifecycle, real MCP client over HTTP, LangGraph agent loop + checkpoint persistence, and the SSE endpoint.
+72 tests: guardrails & aliases, quantity/total limits, 8 injected restaurants, auth & isolation, ETA, filters, confirmation flow, owner-only advance, lifecycle, real MCP client over HTTP, LangGraph agent loop + checkpoint persistence, confirmation binding, high-value approval, and the SSE endpoint.
 
 ## Environment variables
 

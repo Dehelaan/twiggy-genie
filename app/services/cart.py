@@ -8,7 +8,23 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Cart, CartItem, Dish, Restaurant, User
 from app.services.catalog import dish_eta
-from app.services.guardrails import HIGH_VALUE_THRESHOLD, explain_unsafe
+from app.services.guardrails import (
+    HIGH_VALUE_THRESHOLD,
+    MAX_QTY,
+    MIN_QTY,
+    explain_unsafe,
+    valid_qty,
+)
+
+
+def _invalid_qty(qty) -> dict:
+    return {
+        "ok": False,
+        "error": "invalid_qty",
+        "qty": qty,
+        "min_qty": MIN_QTY,
+        "max_qty": MAX_QTY,
+    }
 
 
 def _aware(dt: datetime | None) -> datetime | None:
@@ -107,12 +123,17 @@ def validate_cart(db: Session, cart: Cart, profile) -> list[dict]:
     between adding and ordering can never smuggle an unsafe item through.
     """
     violations: list[dict] = []
+    items, total = cart_snapshot(cart)
+    if total <= 0:
+        violations.append({"error": "invalid_total", "total": total})
     if cart.restaurant_id:
         restaurant = db.get(Restaurant, cart.restaurant_id)
         if restaurant is None or not restaurant.is_open:
             violations.append({"error": "restaurant_closed", "restaurant_id": cart.restaurant_id})
     for item in cart.items:
         dish = item.dish
+        if not valid_qty(item.qty):
+            violations.append({"error": "invalid_qty", "dish_id": dish.id, "qty": item.qty})
         reasons = explain_unsafe(dish, profile.diet, profile.allergens) if profile else []
         if reasons:
             violations.append({"error": "dish_not_allowed", "dish_id": dish.id, "reasons": reasons})
@@ -132,6 +153,8 @@ def add_to_cart(
     `avoid_allergens` can only add restrictions on top of the saved profile;
     it can never relax them.
     """
+    if not valid_qty(qty):
+        return _invalid_qty(qty)
     cart = ensure_cart(db, user)
     profile = user.profile
     dish = db.get(Dish, dish_id)
@@ -162,8 +185,11 @@ def add_to_cart(
     existing = db.scalar(
         select(CartItem).where(CartItem.cart_id == cart.id, CartItem.dish_id == dish_id)
     )
+    resulting_qty = qty if replace or not existing else existing.qty + qty
+    if not valid_qty(resulting_qty):
+        return _invalid_qty(resulting_qty)
     if existing:
-        existing.qty = qty if replace else existing.qty + qty
+        existing.qty = resulting_qty
     else:
         db.add(CartItem(cart_id=cart.id, dish_id=dish_id, qty=qty))
     cart.version += 1
@@ -175,24 +201,22 @@ def add_to_cart(
 
 
 def set_qty(db: Session, user: User, dish_id: str, qty: int) -> dict:
+    if not valid_qty(qty):
+        return _invalid_qty(qty)
     cart = ensure_cart(db, user)
     item = db.scalar(
         select(CartItem).where(CartItem.cart_id == cart.id, CartItem.dish_id == dish_id)
     )
     if item is None:
         return {"ok": False, "error": "item_not_in_cart", "dish_id": dish_id}
-    if qty > 0:
-        profile = user.profile
-        reasons = explain_unsafe(item.dish, profile.diet, profile.allergens) if profile else []
-        if reasons:
-            return {"ok": False, "error": "dish_not_allowed", "dish_id": dish_id, "reasons": reasons}
-        restaurant = db.get(Restaurant, item.dish.restaurant_id)
-        if restaurant is None or not restaurant.is_open:
-            return {"ok": False, "error": "restaurant_closed"}
-    if qty <= 0:
-        db.delete(item)
-    else:
-        item.qty = qty
+    profile = user.profile
+    reasons = explain_unsafe(item.dish, profile.diet, profile.allergens) if profile else []
+    if reasons:
+        return {"ok": False, "error": "dish_not_allowed", "dish_id": dish_id, "reasons": reasons}
+    restaurant = db.get(Restaurant, item.dish.restaurant_id)
+    if restaurant is None or not restaurant.is_open:
+        return {"ok": False, "error": "restaurant_closed"}
+    item.qty = qty
     cart.version += 1
     db.commit()
     return view_cart(db, user)

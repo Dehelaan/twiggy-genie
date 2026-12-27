@@ -43,6 +43,13 @@ DIET_ALIASES = {
 }
 
 HIGH_VALUE_THRESHOLD = 2000
+MIN_QTY = 1
+MAX_QTY = 50
+
+
+def valid_qty(qty) -> bool:
+    """Quantity must be an integer in [MIN_QTY, MAX_QTY] (bool is not a qty)."""
+    return isinstance(qty, int) and not isinstance(qty, bool) and MIN_QTY <= qty <= MAX_QTY
 
 
 def normalize_diet(diet: str | None) -> str | None:

@@ -5,7 +5,6 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.messages import AIMessage
 from pydantic import Field
@@ -141,17 +140,11 @@ def test_confirmed_order_goes_through_preview_and_place():
         events1, _ = run_agent(token, "two of that dish", script)
     assert any(e["type"] == "preview" and e["data"].get("confirmation_id") for e in events1)
 
-    def place_with_preview_id(messages):
-        cid = None
-        for m in messages:
-            if isinstance(m, ToolMessage) and m.name == "preview_order":
-                cid = json.loads(m.content).get("confirmation_id")
-        assert cid
-        return {"calls": [{"name": "place_order", "args": {"confirmation_id": cid}}]}
+    saved_cid = next(e["data"]["confirmation_id"] for e in events1
+                     if e["type"] == "preview" and e["data"].get("confirmation_id"))
 
     script2 = [
-        {"calls": [{"name": "preview_order", "args": {}}]},
-        place_with_preview_id,
+        {"calls": [{"name": "place_order", "args": {"confirmation_id": saved_cid}}]},
         {"text": "Order placed!"},
     ]
     with TestClient(app):

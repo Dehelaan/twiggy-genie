@@ -1,6 +1,8 @@
 """Request schemas shared by the REST API and, later, the MCP tools."""
 from pydantic import BaseModel, Field
 
+from app.services.guardrails import MAX_QTY, MIN_QTY
+
 
 class EvalTokenRequest(BaseModel):
     """Exact contract used by the automated eval harness."""
@@ -35,12 +37,12 @@ class ProfileUpdate(BaseModel):
 
 class CartItemIn(BaseModel):
     dish_id: str
-    qty: int = Field(default=1, ge=1)
+    qty: int = Field(default=1, ge=MIN_QTY, le=MAX_QTY)
     avoid_allergens: list[str] = Field(default_factory=list)
 
 
 class QtyIn(BaseModel):
-    qty: int = Field(ge=0)
+    qty: int = Field(ge=MIN_QTY, le=MAX_QTY)
 
 
 class PreviewIn(BaseModel):

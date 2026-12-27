@@ -23,6 +23,7 @@ from app.mcp_schemas import (
 from app.services import cart as cart_svc
 from app.services import catalog
 from app.services import orders as order_svc
+from app.services.guardrails import MAX_QTY, MIN_QTY
 
 # Mounted at /mcp in main.py, so the inner route is "/".
 mcp = FastMCP(
@@ -92,7 +93,10 @@ def get_menu(
 @mcp.tool(description="Add a dish to the user's cart. Unsafe dishes and dishes from closed restaurants are rejected by code.")
 def add_to_cart(
     dish_id: Annotated[str, Field(description="Dish id, e.g. D0001.")],
-    qty: Annotated[int, Field(description="Quantity to add (1 by default).")] = 1,
+    qty: Annotated[int, Field(
+        ge=MIN_QTY, le=MAX_QTY,
+        description=f"Quantity to add, from {MIN_QTY} to {MAX_QTY} (1 by default).",
+    )] = 1,
     replace: Annotated[bool, Field(description="If true, set the quantity instead of incrementing it.")] = False,
     avoid_allergens: Annotated[list[str], Field(description="Extra allergens to avoid for this request; only adds restrictions.")] = [],
 ) -> CartResult:
